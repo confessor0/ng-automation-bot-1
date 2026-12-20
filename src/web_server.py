@@ -260,12 +260,6 @@ def home():
         import traceback
         return f"<h1>Error Rendering Template</h1><pre>{traceback.format_exc()}</pre>", 500
 
-@app.route('/simulator')
-@login_required
-def simulator_page():
-    """Dedicated decision-support simulator page; it never submits orders."""
-    return render_template('simulator.html')
-
 @app.route('/api/state')
 def get_state():
     import json
@@ -2648,6 +2642,171 @@ def get_audit_logs():
     # Return structured logs for CSV export
     state_mgr = StateManager.get_instance()
     return jsonify({"logs": state_mgr.logs})
+
+# ============================================================================
+# PAPER TRADING (simulated only - never places broker orders)
+# ============================================================================
+
+def _paper_quotes(broker, symbols):
+    """LTP for each symbol, falling back to previous close when the market is shut."""
+    from src.rate_limiter import throttle
+    out = {}
+    symbols = [s for s in symbols if s]
+    for i in range(0, len(symbols), 50):
+        chunk = symbols[i:i + 50]
+        try:
+            throttle("paper_quotes")
+            resp = broker.fyers.quotes(data={"symbols": ",".join(chunk)})
+        except Exception as exc:
+            print(f"Paper quotes failed: {exc}")
+            continue
+        if resp.get("s") != "ok":
+            print(f"Paper quotes error: {resp.get('message')}")
+            continue
+        for item in resp.get("d", []):
+            v = item.get("v", {}) or {}
+            price = v.get("lp") or v.get("prev_close_price") or 0.0
+            out[item.get("n")] = float(price or 0.0)
+    return out
+
+
+def _paper_context(broker):
+    """Futures LTP, ATM, expiry and the confirmed trend from the dashboard engine."""
+    from src.utils import get_next_expiry_symbol_suffix, get_atm_strike, construct_symbol
+    symbol = "NATGASMINI"
+    expiry = get_next_expiry_symbol_suffix(symbol=symbol)
+    fut_symbol = construct_symbol(symbol, "FUT", expiry)
+    fut_ltp = _paper_quotes(broker, [fut_symbol]).get(fut_symbol, 0.0)
+    state = state_mgr.get_state()
+    engine = state.get("ng_trend_engine", {}) or {}
+    trend_ready = (engine.get("ce_leg", {}) or {}).get("symbol", "-") not in ("-", None, "")
+    return {
+        "fut_symbol": fut_symbol,
+        "fut_ltp": fut_ltp,
+        "atm": get_atm_strike(fut_ltp, symbol) if fut_ltp else 0,
+        "expiry": expiry,
+        "trend": state.get("trend", "NEUTRAL") if trend_ready else None,
+    }
+
+
+def _paper_auth():
+    if "user_token" not in session:
+        return jsonify({"success": False, "error": "Login required"}), 401
+    return None
+
+
+@app.route('/api/paper/suggestion', methods=['GET'])
+def paper_suggestion():
+    denied = _paper_auth()
+    if denied:
+        return denied
+    from src import paper_trading
+    broker = ensure_broker_connected()
+    if not broker or not broker.fyers:
+        return jsonify({"success": False, "error": "Fyers is not connected"})
+    ctx = _paper_context(broker)
+    if not ctx["fut_ltp"]:
+        return jsonify({"success": False, "error": "Could not fetch NG Mini futures price"})
+    if not ctx["trend"]:
+        return jsonify({"success": False, "needs_refresh": True,
+                        "error": "Trend not calculated yet. Refresh the dashboard first."})
+    try:
+        lots = max(1, int(request.args.get("lots", 1)))
+        trigger = float(request.args.get("trigger", paper_trading.DEFAULT_HEDGE_TRIGGER_FRACTION))
+    except ValueError:
+        return jsonify({"success": False, "error": "Invalid lots or trigger"}), 400
+    trigger = min(max(trigger, 0.1), 2.0)
+    suggestion = paper_trading.build_suggestion(
+        ctx["trend"], ctx["fut_ltp"], ctx["atm"], ctx["expiry"],
+        lambda syms: _paper_quotes(broker, syms), lots=lots, trigger_fraction=trigger)
+    return jsonify({"success": True, "suggestion": suggestion})
+
+
+@app.route('/api/paper/trades', methods=['GET'])
+def paper_trades():
+    denied = _paper_auth()
+    if denied:
+        return denied
+    from src import paper_trading
+    return jsonify({"success": True, "trades": paper_trading.list_trades()})
+
+
+@app.route('/api/paper/start', methods=['POST'])
+def paper_start():
+    denied = _paper_auth()
+    if denied:
+        return denied
+    from src import paper_trading
+    body = request.get_json(silent=True) or {}
+    broker = ensure_broker_connected()
+    if not broker or not broker.fyers:
+        return jsonify({"success": False, "error": "Fyers is not connected"})
+    ctx = _paper_context(broker)
+    if not ctx["fut_ltp"] or not ctx["trend"]:
+        return jsonify({"success": False, "error": "Market data or trend not available. Refresh the dashboard."})
+    try:
+        lots = max(1, int(body.get("lots", 1)))
+        trigger = min(max(float(body.get("trigger", paper_trading.DEFAULT_HEDGE_TRIGGER_FRACTION)), 0.1), 2.0)
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "Invalid lots or trigger"}), 400
+    # Re-price at the moment of entry so the fill reflects the current market.
+    suggestion = paper_trading.build_suggestion(
+        ctx["trend"], ctx["fut_ltp"], ctx["atm"], ctx["expiry"],
+        lambda syms: _paper_quotes(broker, syms), lots=lots, trigger_fraction=trigger)
+    try:
+        trade = paper_trading.start_trade(suggestion)
+    except ValueError as exc:
+        return jsonify({"success": False, "error": str(exc)})
+    state_mgr.add_log(f"Paper trade opened: {trade['strategy_label']} ({trade['id']})",
+                      category="PAPER", user=session.get("username", "SYSTEM"))
+    return jsonify({"success": True, "trade": trade})
+
+
+@app.route('/api/paper/refresh', methods=['POST'])
+def paper_refresh():
+    denied = _paper_auth()
+    if denied:
+        return denied
+    from src import paper_trading
+    broker = ensure_broker_connected()
+    if not broker or not broker.fyers:
+        return jsonify({"success": False, "error": "Fyers is not connected",
+                        "trades": paper_trading.list_trades()})
+    ctx = _paper_context(broker)
+    trades = paper_trading.refresh_open_trades(ctx["fut_ltp"], lambda syms: _paper_quotes(broker, syms))
+    return jsonify({"success": True, "trades": trades, "trend": ctx["trend"], "fut_ltp": ctx["fut_ltp"]})
+
+
+@app.route('/api/paper/close/<trade_id>', methods=['POST'])
+def paper_close(trade_id):
+    denied = _paper_auth()
+    if denied:
+        return denied
+    from src import paper_trading
+    broker = ensure_broker_connected()
+    fut_ltp, prices = None, None
+    if broker and broker.fyers:
+        trade = next((t for t in paper_trading.list_trades() if t["id"] == trade_id), None)
+        if trade:
+            ctx = _paper_context(broker)
+            fut_ltp = ctx["fut_ltp"]
+            prices = _paper_quotes(broker, paper_trading.symbols_to_quote([trade]))
+    try:
+        trade = paper_trading.close_trade(trade_id, fut_ltp, prices)
+    except KeyError:
+        return jsonify({"success": False, "error": "Trade not found"}), 404
+    return jsonify({"success": True, "trade": trade})
+
+
+@app.route('/api/paper/delete/<trade_id>', methods=['POST'])
+def paper_delete(trade_id):
+    denied = _paper_auth()
+    if denied:
+        return denied
+    from src import paper_trading
+    paper_trading.delete_trade(trade_id)
+    return jsonify({"success": True})
+
 
 def run_web_server():
     from src.config import WEB_PORT

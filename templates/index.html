@@ -551,6 +551,15 @@
             box-shadow: 0 0 8px rgba(16, 185, 129, 0.1);
         }
 
+        .input-minimal {
+            background: rgba(15, 23, 42, 0.8);
+            border: 1px solid rgba(148, 163, 184, 0.25);
+            color: #e2e8f0;
+            border-radius: 8px;
+            padding: 6px 8px;
+            font-size: 13px;
+        }
+
         .badge-bearish {
             background: rgba(244, 63, 94, 0.15);
             color: #fb7185;
@@ -997,10 +1006,7 @@
         <!-- Tabs -->
         <div class="tabs">
             <button class="tab active" onclick="switchTab('dashboard')">📊 Dashboard</button>
-            <button class="tab" onclick="window.location.href='/simulator'">📊 Simulator</button>
-            <button class="tab" onclick="switchTab('master-console')">🚀 Master Order Console</button>
-            <button class="tab" onclick="switchTab('adjustments')">⚙️ Adjustments</button>
-            <button class="tab" onclick="switchTab('admin')" style="color: #fb7185;">⚙️ Admin Panel</button>
+            <button class="tab" onclick="switchTab('paper')">🧪 Paper Trading</button>
         </div>
 
         <!-- Dashboard Tab -->
@@ -1270,521 +1276,40 @@
             <!-- Active Instruments Table Removed -->
         </div>
 
-        <!-- Master Order Console Tab - Live Orders from Fyers -->
+        <!-- Paper Trading Tab -->
+        <div id="tab-paper" class="tab-content">
+            <div class="card" style="margin-bottom:24px;border:1px solid rgba(96,165,250,0.3);">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+                    <div>
+                        <div class="card-title" style="margin-bottom:4px;">🧪 Suggested Paper Trade</div>
+                        <div style="font-size:12px;color:#94a3b8;">Picked automatically from the confirmed trend. Paper trades are simulated and never send orders to Fyers.</div>
+                    </div>
+                    <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;">
+                        <label style="font-size:11px;color:#94a3b8;">LOTS<br><input id="paperLots" class="input-minimal" type="number" min="1" step="1" value="1" style="width:70px;"></label>
+                        <label style="font-size:11px;color:#94a3b8;" title="How far futures must move, as a fraction of the straddle premium, before the OTM hedge on that side is bought">HEDGE TRIGGER (× PREMIUM)<br><input id="paperTrigger" class="input-minimal" type="number" min="0.1" max="2" step="0.1" value="0.5" style="width:90px;"></label>
+                        <button class="btn btn-secondary" onclick="loadPaperSuggestion()">🔄 Re-scan</button>
+                    </div>
+                </div>
+                <div id="paperSuggestion" style="margin-top:16px;color:#94a3b8;font-size:13px;">Loading suggestion…</div>
+            </div>
 
+            <div class="card" style="margin-bottom:24px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+                    <div class="card-title" style="margin-bottom:0;">📈 Open Paper Trades</div>
+                    <div style="display:flex;gap:10px;align-items:center;">
+                        <span id="paperLastUpdate" style="font-size:11px;color:#64748b;"></span>
+                        <button class="btn btn-primary" style="padding:6px 12px;font-size:12px;" onclick="refreshPaperTrades()">Update P&amp;L</button>
+                    </div>
+                </div>
+                <div id="paperOpenTrades" style="font-size:13px;color:#94a3b8;">No open paper trades.</div>
+            </div>
 
-
-        <!-- Adjustments Tab -->
-        <div id="tab-adjustments" class="tab-content">
             <div class="card">
-                <div class="card-title">Risk Adjustments Monitor</div>
-
-                <div class="grid">
-                    <div class="stat-card">
-                        <div class="stat-label">Adjustment Status</div>
-                        <div style="margin-top: 14px;">
-                            <span class="badge badge-neutral" id="adjStatus"
-                                style="padding: 6px 14px; font-size: 13px;">Safe</span>
-                        </div>
-                        <!-- Checklist [NEW] -->
-                        <div id="adjChecklist"
-                            style="margin-top: 16px; font-size: 12px; color: #94a3b8; display: flex; flex-direction: column; gap: 6px;">
-                            <!-- Items injected by JS -->
-                            <div style="opacity: 0.5;">Loading checks...</div>
-                        </div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label">Phase Sustenance</div>
-                        <!-- New Tracking Details -->
-                        <div style="font-size: 11px; color: #60a5fa; margin-bottom: 8px; font-weight: 600;"
-                            id="adjTrackingLabel">
-                            Tracking: -
-                        </div>
-
-                        <div class="stat-value" style="font-size: 24px; font-family: tabular-nums;" id="adjTimer">0.00h
-                            / 6.00h</div>
-
-                        <div style="font-size: 11px; color: #64748b; margin-top: 4px; display:none;" id="adjStartTime">
-                            Started at: -
-                        </div>
-                        <div class="progress-bar">
-                            <div class="progress-fill" id="adjProgress" style="width: 0%"></div>
-                        </div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label">Observation Window</div>
-                        <div style="margin-top: 14px;">
-                            <span class="badge badge-neutral" id="obsStatus"
-                                style="padding: 6px 14px; font-size: 13px;">Inactive</span>
-                        </div>
-                        <div id="obsLockDetail"
-                            style="font-size: 11px; color: #64748b; margin-top: 12px; font-weight: 500; line-height: 1.4;">
-                            <span style="display: block; color: #94a3b8; margin-bottom: 2px;">RE-ENTRY LOCK:</span>
-                            <span id="obsCountdown" style="font-family: tabular-nums;">Awaiting scaling trigger</span>
-                        </div>
-                        <!-- Lock Icon Overlay logic can be handled in JS or via class -->
-                        <div id="obsLockIcon" style="font-size: 24px; margin-top: 10px; display:none;">🔒</div>
-                    </div>
-                </div>
-                <!-- [NEW] Adjustment Action Control -->
-                <div id="adjActionControl" class="card"
-                    style="display: none; background: rgba(239, 68, 68, 0.05); border: 2px dashed rgba(239, 68, 68, 0.3); padding: 20px; text-align: center; margin-bottom: 24px; margin-top: 24px;">
-                    <div style="font-size: 18px; font-weight: 800; color: #fca5a5; margin-bottom: 12px;">⚠️ ADJUSTMENT
-                        CONFIRMATION REQUIRED</div>
-                    <p style="font-size: 14px; color: #94a3b8; margin-bottom: 20px;">The 6-hour sustenance rule has been
-                        met. Confirm scale-down from 5 to 3 lots.</p>
-                    <div style="display: flex; justify-content: center; gap: 16px;">
-                        <button class="btn btn-danger" onclick="confirmAdjustment()" style="padding: 10px 30px;">CONFIRM
-                            SCALE-DOWN</button>
-                        <button class="btn btn-secondary" onclick="rejectAdjustment()">RESET TIMER</button>
-                    </div>
-                </div>
-
-
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Instrument</th>
-                            <th>Current Phase</th>
-                            <th>Futures Qty</th>
-                            <th>Adjustment Type</th>
-                            <th>Trend Driver</th> <!-- [NEW] -->
-                            <th>MA9 Status</th> <!-- [NEW] -->
-                            <th>Status</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody id="adjustmentsBody">
-                        <tr>
-                            <td>NG MINI</td>
-                            <td>BENCHMARK</td>
-                            <td>5 lots</td>
-                            <td>-</td>
-                            <td id="rowTrendDriver">-</td>
-                            <td id="rowMa9Status">-</td>
-                            <td><span class="badge badge-neutral">Monitoring</span></td>
-                            <td>
-                                <button class="btn btn-primary"
-                                    style="padding: 6px 12px; font-size: 12px;">Details</button>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
+                <div class="card-title">📒 Closed Paper Trades</div>
+                <div id="paperClosedTrades" style="font-size:13px;color:#94a3b8;">No closed paper trades yet.</div>
             </div>
         </div>
 
-        <!-- Master Order Console Tab -->
-        <div id="tab-master-console" class="tab-content">
-            <div class="card">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-                    <div class="card-title" style="margin-bottom: 0;">📋 Live Orders from Fyers</div>
-                    <div style="display: flex; align-items: center; gap: 12px;">
-                        <span style="font-size: 12px; color: #64748b;">Total: <span id="liveOrdersCount"
-                                style="color: #60a5fa; font-weight: 700;">0</span></span>
-                        <button class="btn btn-secondary" onclick="loadLiveOrders()"
-                            style="padding: 6px 12px; font-size: 12px;">
-                            🔄 Refresh
-                        </button>
-                    </div>
-                </div>
-
-                <table class="table" style="width: 100%;">
-                    <thead>
-                        <tr>
-                            <th style="width: 80px;">ORDER ID</th>
-                            <th>SYMBOL</th>
-                            <th>SIDE</th>
-                            <th>QTY</th>
-                            <th>PRICE</th>
-                            <th>STATUS</th>
-                            <th>TIME</th>
-                        </tr>
-                    </thead>
-                    <tbody id="liveOrdersBody">
-                        <tr>
-                            <td colspan="7" style="text-align: center; color: #64748b; padding: 30px;">Loading orders...
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-
-            <!-- Live Positions Section -->
-            <div class="card" style="margin-top: 24px;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-                    <div class="card-title" style="margin-bottom: 0;">📈 Live Positions</div>
-                    <div style="display: flex; align-items: center; gap: 12px;">
-                        <span style="font-size: 12px; color: #64748b;">Total P&L: <span id="totalPnl"
-                                style="font-weight: 700;">₹0.00</span></span>
-                        <button class="btn btn-secondary" onclick="loadLivePositions()"
-                            style="padding: 6px 12px; font-size: 12px;">
-                            🔄 Refresh
-                        </button>
-                    </div>
-                </div>
-
-                <table class="table" style="width: 100%;">
-                    <thead>
-                        <tr>
-                            <th>SYMBOL</th>
-                            <th>SIDE</th>
-                            <th>QTY</th>
-                            <th>AVG PRICE</th>
-                            <th>LTP</th>
-                            <th>P&L</th>
-                        </tr>
-                    </thead>
-                    <tbody id="livePositionsBody">
-                        <tr>
-                            <td colspan="6" style="text-align: center; color: #64748b; padding: 30px;">Loading
-                                positions...</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-
-            <div class="card" style="margin-bottom:24px;border-color:rgba(96,165,250,.35);background:linear-gradient(135deg,rgba(30,41,59,.75),rgba(15,23,42,.7));">
-                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:20px;flex-wrap:wrap;">
-                    <div><div style="font-size:11px;color:#64748b;text-transform:uppercase;font-weight:800;letter-spacing:.08em;">Current Decision</div><div id="journalDecisionTrend" style="font-size:30px;font-weight:800;color:#cbd5e1;margin-top:4px;">WAITING FOR SCAN</div><div id="journalDecisionReason" style="font-size:12px;color:#94a3b8;margin-top:6px;">Run a historical scan or refresh strategy data.</div></div>
-                    <div id="journalDecisionAction" class="badge badge-neutral" style="font-size:14px;padding:10px 14px;">WAIT / NO TRADE</div>
-                </div>
-                <div class="trend-summary-grid" style="margin-bottom:0;">
-                    <div class="trend-summary-item"><label>Persisted since</label><strong id="journalPersistedSince">-</strong></div>
-                    <div class="trend-summary-item"><label>Confidence</label><strong id="journalDecisionConfidence">-</strong></div>
-                    <div class="trend-summary-item"><label>Strategy basket</label><strong id="journalDecisionBasket">-</strong></div>
-                    <div class="trend-summary-item"><label>Latest confirmation</label><strong id="journalLatestConfirmation">-</strong></div>
-                    <div class="trend-summary-item"><label>Data quality</label><strong id="journalDataQuality">Waiting</strong></div>
-                </div>
-            </div>
-
-            <!-- Summary Header -->
-            <div class="card"
-                style="padding: 16px 24px; margin-bottom: 24px; background: rgba(30, 41, 59, 0.4); border-color: rgba(59, 130, 246, 0.3);">
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <div style="display: flex; align-items: center; gap: 24px;">
-                        <div>
-                            <div style="font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase;">
-                                STRATEGY STATE</div>
-                            <div id="masterStratState" style="font-size: 18px; font-weight: 800; color: #f8fafc;">IDLE
-                            </div>
-                        </div>
-                        <div style="width: 1px; height: 30px; background: rgba(255,255,255,0.1);"></div>
-                        <div>
-                            <div style="font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase;">
-                                ACTIVE POSITIONS</div>
-                            <div id="masterActivePos" style="font-size: 18px; font-weight: 800; color: #10b981;">0</div>
-                        </div>
-                    </div>
-                    <div style="display: flex; gap: 12px;">
-                        <button class="btn btn-secondary" onclick="pollMasterConsole()" style="padding: 8px 16px;">🔄
-                            REFRESH CONSOLE</button>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Filter Bar -->
-            <div
-                style="display: flex; gap: 12px; margin-bottom: 20px; align-items: center; overflow-x: auto; padding-bottom: 8px;">
-                <div
-                    style="display: flex; gap: 8px; align-items: center; border: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.2); padding: 4px 12px; border-radius: 8px;">
-                    <span style="font-size: 14px;">🔍</span>
-                    <input type="text" id="consoleSearchInput" placeholder="Search Basket ID..."
-                        oninput="pollMasterConsole()" class="input-minimal"
-                        style="width: 180px; border: none; background: transparent;">
-                </div>
-
-                <div style="width: 1px; height: 24px; background: rgba(255,255,255,0.1); margin: 0 8px;"></div>
-
-                <span
-                    style="font-size: 11px; font-weight: 800; color: #64748b; text-transform: uppercase; white-space: nowrap;">Quick
-                    Filters:</span>
-                <button class="btn btn-minimal active" onclick="setConsoleFilter('ALL', this)">ALL</button>
-                <button class="btn btn-minimal" onclick="setConsoleFilter('RUNNING', this)">🏃 RUNNING</button>
-                <button class="btn btn-minimal" onclick="setConsoleFilter('PENDING', this)">⏳ PENDING</button>
-                <button class="btn btn-minimal" onclick="setConsoleFilter('ADJUSTMENTS', this)">🛠️ ADJUSTS</button>
-                <button class="btn btn-minimal" onclick="setConsoleFilter('COMPLETED', this)">✅ DONE</button>
-
-                <div style="width: 1px; height: 24px; background: rgba(255,255,255,0.1); margin: 0 8px;"></div>
-
-                <div style="display: flex; gap: 8px; align-items: center;">
-                    <span
-                        style="font-size: 11px; font-weight: 800; color: #64748b; text-transform: uppercase;">Dates:</span>
-                    <input type="date" id="consoleStartDate" onchange="pollMasterConsole()" class="input-minimal"
-                        style="width: 130px;">
-                    <span style="color: #64748b;">→</span>
-                    <input type="date" id="consoleEndDate" onchange="pollMasterConsole()" class="input-minimal"
-                        style="width: 130px;">
-                </div>
-
-                <div style="flex-grow: 1;"></div>
-
-                <div style="display: flex; gap: 8px;">
-                    <select id="consoleStrategySelect" onchange="pollMasterConsole()" class="input-minimal"
-                        style="width: 140px;">
-                        <option value="">All Strategies</option>
-                        <option value="Benchmark Hedge">Benchmark Hedge</option>
-                        <option value="Manual">Manual Trades</option>
-                    </select>
-                </div>
-            </div>
-
-            <!-- Main Order List (Baskets) -->
-            <div id="masterConsoleList" style="display: flex; flex-direction: column; gap: 20px;">
-                <!-- Hierarchical Baskets injected here -->
-                <div style="text-align: center; color: #64748b; padding: 100px 0;">
-                    <div style="font-size: 48px; margin-bottom: 16px; opacity: 0.3;">📋</div>
-                    <div style="font-size: 18px; font-weight: 600;">System Ready</div>
-                    <p style="margin-top: 8px; opacity: 0.6;">Awaiting a strategy signal or approved order intent...</p>
-                </div>
-            </div>
-
-            <div class="card" style="margin-top:24px;">
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:12px;flex-wrap:wrap;">
-                    <div class="card-title" style="margin:0;">🧾 Strategy Event Journal</div>
-                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                        <select id="journalSymbol" class="input-minimal" style="width:130px"><option value="NATGASMINI">NATGASMINI</option></select>
-                        <select id="journalDays" class="input-minimal" style="width:90px"><option value="5">5 days</option><option value="10">10 days</option><option value="20" selected>20 days</option><option value="60">60 days</option></select>
-                        <select id="journalExpiry" class="input-minimal" style="width:145px"><option value="AUTO">AUTO · latest shared</option><option value="26NOV">26NOV</option><option value="26DEC">26DEC</option><option value="27JAN">27JAN</option></select>
-                        <span title="Only completed daily candles are scanned" style="font-size:11px;color:#94a3b8;white-space:nowrap;">✓ COMPLETED CANDLES</span>
-                        <button class="btn btn-primary" style="padding:5px 10px;font-size:11px;" onclick="runTwentyDayScan(this)">🔎 RUN SCAN</button><button class="btn btn-secondary" style="padding:5px 10px;font-size:11px;" onclick="pollStrategyEvents();pollStrategyScans()">REFRESH</button>
-                    </div>
-                </div>
-                <div style="font-size:11px;color:#94a3b8;margin-bottom:10px;">Trend analyses, MA9 confirmations, trend changes, and saved simulations are recorded here.</div>
-                <div id="journalSummary" class="trend-summary-grid"></div>
-                <div class="trend-calendar-legend" aria-label="Calendar legend">
-                    <span><i class="trend-calendar-swatch bullish"></i>Bullish ↑</span>
-                    <span><i class="trend-calendar-swatch bearish"></i>Bearish ↓</span>
-                    <span><i class="trend-calendar-swatch neutral"></i>Neutral —</span>
-                    <span><i class="trend-calendar-swatch potential"></i>Potential, unconfirmed</span>
-                    <span><i class="trend-calendar-swatch no-record"></i>No saved record</span>
-                    <span>↕ Confirmed change · White ring: latest · Blue ring: selected</span>
-                </div>
-                <div id="trendTimeline" class="trend-calendar" aria-label="Completed candle trend calendar"><span style="color:#94a3b8;font-size:11px;">Run a scan to build the trend calendar.</span></div>
-                <div id="trendCalendarSelection" class="trend-calendar-help">Select a dated tile to find its saved signal in the journal below. Dates use IST.</div>
-                <div class="journal-table-wrap"><table class="journal-table" style="font-size:11px;"><thead><tr><th>CANDLE (IST)</th><th>SAVED (IST)</th><th>SCAN</th><th>#</th><th>EVENT</th><th>FINAL</th><th>RAW</th><th>SIGNAL</th><th>FUTURES</th><th>DETAILS</th></tr></thead><tbody id="strategyEventBody"><tr><td colspan="10" style="text-align:center;color:#64748b;padding:20px;">No events recorded yet.</td></tr></tbody></table></div>
-                <div style="font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase;margin:18px 0 8px;">Saved scans</div>
-                <div class="journal-table-wrap"><table class="journal-table" style="font-size:11px;"><thead><tr><th>SCAN</th><th>CREATED (IST)</th><th>STATUS</th><th>WINDOW</th><th>RECORDS</th><th>BULLISH</th><th>BEARISH</th><th>NEUTRAL</th><th>CHANGES</th><th>MESSAGE</th></tr></thead><tbody id="strategyScanBody"><tr><td colspan="10" style="text-align:center;color:#64748b;padding:20px;">No scans run yet.</td></tr></tbody></table></div>
-            </div>
-        </div>
-
-        <!-- User & Risk Profile Tab -->
-
-
-        <!-- Position Analyzer Tab (READ-ONLY) -->
-
-    </div>
-
-
-    <!-- User & Risk Profile Tab [NEW] -->
-
-
-    <!-- Admin Control Panel Tab [NEW] -->
-    <div id="tab-admin" class="tab-content">
-        <div class="admin-intro">
-            <div><h2>Admin Control Center</h2><p>Manage broker session, strategy selection, risk limits, emergency actions, and audit history from one place.</p></div>
-            <div class="badge badge-bullish" style="white-space:nowrap">ADMIN ONLY · LIVE CONTROLS</div>
-        </div>
-        <div class="grid admin-grid">
-            <!-- 1. System Status & Mode -->
-            <div class="card">
-                <div class="card-title">🖥️ System Status (Master View)</div>
-                <div class="admin-card-kicker">Connection and operating state</div>
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px;">
-                    <div class="key-value">
-                        <span>System Mode</span>
-                        <span id="admSysMode" class="badge badge-bullish">LIVE</span>
-                    </div>
-                    <div class="key-value">
-                        <span>Strategy Lock</span>
-                        <span class="badge badge-bearish">🔒 NG BENCHMARK</span>
-                    </div>
-                    <div class="key-value">
-                        <span>Data Feed</span>
-                        <span class="badge badge-bullish">OK</span>
-                    </div>
-                    <div class="key-value">
-                        <span>Broker Conn</span>
-                        <span class="badge badge-bullish">CONNECTED</span>
-                    </div>
-                    <!-- [NEW] Last Candle Visualization -->
-                    <div class="key-value"
-                        style="grid-column: span 2; border-top: 1px dashed rgba(255,255,255,0.1); padding-top: 8px;">
-                        <span>Last Candle Processed</span>
-                        <span id="admLastCandle" style="font-family: monospace; color: #fbbf24;">Waiting...</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- [NEW] Alert Channels Config -->
-            <div class="card">
-                <div class="card-title">📢 Alert Channels</div>
-                <div class="admin-card-kicker">Signal source and entry filters</div>
-                <div style="display: flex; flex-direction: column; gap: 10px;">
-                    <label style="display:flex;justify-content:space-between;align-items:center;color:#fbbf24;">News / Event Risk (block new entries)
-                        <input type="checkbox" id="chkNewsRisk" onchange="setNewsRiskToggle(this.checked)">
-                    </label>
-                    <label for="activeSignalStrategy" style="font-size:12px;color:#cbd5e1;">Strategy selection</label>
-                    <select id="activeSignalStrategy" class="multiplier-input" onchange="setActiveSignalStrategy(this.value)">
-                        <option value="AUTO">Adaptive · Select from confirmed trend/range</option>
-                        <option value="STRATEGY_1">Strategy 1 · Trending markets</option>
-                        <option value="STRATEGY_2">Strategy 2 · Consolidation markets</option>
-                    </select>
-                </div>
-            </div>
-
-            <div class="card admin-wide">
-                <div class="card-title">🔐 Fyers Session</div>
-                <p style="color:#94a3b8;font-size:13px;">Connect through Fyers browser authorization. Tokens are validated before market data is used.</p>
-                <div style="display:flex;gap:12px;justify-content:flex-end;">
-                    <button class="btn btn-secondary" onclick="startBrowserLogin()">🔑 Browser Login</button>
-                    <button class="btn btn-danger" onclick="triggerFyersLogout()">🚪 Logout</button>
-                </div>
-            </div>
-
-            <div class="card admin-wide">
-                <div class="card-title">🔐 Fyers Credentials (Existing Auto-Login)</div>
-                <div id="credentialStatus" style="color:#94a3b8;font-size:13px;margin-bottom:10px;">Checking saved credential status…</div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                    <input id="credAppId" class="multiplier-input" placeholder="Fyers App ID">
-                    <input id="credSecret" type="password" class="multiplier-input" placeholder="Fyers App Secret" autocomplete="new-password">
-                    <input id="credFyersId" class="multiplier-input" placeholder="Fyers Login ID">
-                    <input id="credPin" type="password" class="multiplier-input" placeholder="Fyers PIN" autocomplete="new-password">
-                    <input id="credTotp" type="password" class="multiplier-input" placeholder="Fyers TOTP key" autocomplete="new-password">
-                </div>
-                <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
-                    <button class="btn btn-secondary" onclick="saveFyersCredentials()">💾 Save Credentials</button>
-                    <button class="btn btn-primary" onclick="triggerFyersAutoLogin()">🚀 Auto-Login</button>
-                </div>
-            </div>
-
-
-            <div class="card admin-wide">
-                <div class="card-title">✉️ Email Notifications</div>
-                <div class="admin-card-kicker">Provider settings are separate from Fyers authentication</div>
-                <div style="display:flex;flex-direction:column;gap:8px;">
-                    <label><input type="checkbox" id="admMailjetEnabled"> Enable email notifications</label>
-                    <label style="font-size:12px;color:#94a3b8">Transactional provider
-                        <select id="admEmailProvider" class="multiplier-input" style="width:100%">
-                            <option value="brevo">Brevo</option>
-                        </select>
-                    </label>
-                    <label style="font-size:12px;color:#94a3b8">Brevo transport
-                        <select id="admBrevoTransport" class="multiplier-input" style="width:100%" onchange="toggleBrevoTransport()">
-                            <option value="api">Brevo API</option><option value="smtp">Brevo SMTP relay</option>
-                        </select>
-                    </label>
-                    <div style="font-size:12px;color:#94a3b8">Trend change alerts</div>
-                    <label><input type="checkbox" id="admNotifyPotential" checked> Potential intraday changes <span style="color:#fbbf24;font-size:11px">(not confirmed until daily close)</span></label>
-                    <label><input type="checkbox" id="admNotifyConfirmed" checked> Confirmed daily changes</label>
-                    <label><input type="checkbox" id="admNotifyRecovery" checked> Recovery / alignment restored</label>
-                    <label><input type="checkbox" id="admNotifyWeakening" checked> Position weakening warnings</label>
-                    <label><input type="checkbox" id="admNotifyDataQuality" checked> Data-quality warnings</label>
-                    <label><input type="checkbox" id="admNotifyRisk" checked> Basket risk / exit alerts</label>
-                    <label><input type="checkbox" id="admNotifyExpiry" checked> Expiry / rollover alerts</label>
-                    <label><input type="checkbox" id="admNotifyBullish" checked> Bullish</label>
-                    <label><input type="checkbox" id="admNotifyBearish" checked> Bearish</label>
-                    <label><input type="checkbox" id="admNotifyNeutral"> Neutral</label>
-                    <label style="font-size:12px;color:#94a3b8">Event delivery
-                        <select id="admEmailTiming" class="multiplier-input" style="width:100%" onchange="toggleEmailDelayFields()">
-                            <option value="immediate">Send immediately</option>
-                            <option value="custom_delay">Send after a custom delay</option>
-                        </select>
-                    </label>
-                    <div id="admEmailDelayFields" style="display:none;grid-template-columns:1fr 1fr;gap:8px">
-                        <label style="font-size:12px;color:#94a3b8">Hours
-                            <input type="number" id="admEmailDelayHours" class="multiplier-input" min="0" max="24" value="0" style="width:100%">
-                        </label>
-                        <label style="font-size:12px;color:#94a3b8">Minutes
-                            <input type="number" id="admEmailDelayMinutes" class="multiplier-input" min="0" max="59" value="5" style="width:100%">
-                        </label>
-                    </div>
-                    <div style="font-size:11px;color:#94a3b8">A delayed trend event is sent by the running app shortly after its delay expires. New trend changes replace a waiting event.</div>
-                    <textarea id="admMailjetRecipients" class="multiplier-input" style="width:100%;min-height:56px" placeholder="Recipients (one per line or comma separated)"></textarea>
-                    <input type="email" id="admMailjetFrom" class="multiplier-input" style="width:100%" value="mcxalerts@webprobity.com" placeholder="Verified sender email">
-                    <input type="text" id="admEmailFromName" class="multiplier-input" style="width:100%" placeholder="Sender name">
-                    <input type="password" id="admBrevoKey" class="multiplier-input" style="width:100%" placeholder="Brevo API key (xkeysib-...)" autocomplete="new-password">
-                    <div id="admBrevoSmtpFields" style="display:none;grid-template-columns:1fr 1fr;gap:8px">
-                        <input type="text" id="admBrevoSmtpHost" class="multiplier-input" value="smtp-relay.brevo.com" placeholder="SMTP host">
-                        <input type="number" id="admBrevoSmtpPort" class="multiplier-input" value="587" min="1" max="65535" placeholder="SMTP port">
-                        <input type="text" id="admBrevoSmtpLogin" class="multiplier-input" placeholder="SMTP login (e.g. ...@smtp-brevo.com)">
-                        <input type="password" id="admBrevoSmtpKey" class="multiplier-input" placeholder="Brevo SMTP key" autocomplete="new-password">
-                    </div>
-                    <input type="password" id="admMailjetKey" class="multiplier-input" style="display:none" autocomplete="new-password">
-                    <input type="password" id="admMailjetSecret" class="multiplier-input" style="display:none" autocomplete="new-password">
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-                        <button class="btn btn-primary" onclick="adminSaveMailjet()">Save Settings</button>
-                        <button class="btn btn-secondary" onclick="adminTestMailjet()">Send Brevo Test Email</button>
-                    </div>
-                    <div class="card" style="margin-top:8px;background:#0b1424">
-                        <div style="display:flex;justify-content:space-between;align-items:center"><strong>📨 Email delivery log</strong><button class="btn btn-secondary" onclick="loadEmailLogs()">Refresh</button></div>
-                        <div id="admEmailLogStatus" style="font-size:11px;color:#94a3b8;margin:6px 0">No delivery attempts loaded.</div>
-                        <div id="admEmailLogBody" style="overflow:auto;max-height:220px;font-size:11px"></div>
-                    </div>
-                </div>
-            </div>
-
-
-            <!-- 2. Governance & Limits -->
-            <div class="card">
-                <div class="card-title">📏 Risk Parameters (Configurable)</div>
-                <div style="display: flex; flex-direction: column; gap: 8px;">
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <span style="font-size: 13px;">Max Futures Qty</span>
-                        <input type="number" id="admMaxFut" class="multiplier-input" style="width: 60px;" value="5">
-                    </div>
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <span style="font-size: 13px;">Max Adjustments/Day</span>
-                        <input type="number" id="admMaxAdj" class="multiplier-input" style="width: 60px;" value="1">
-                    </div>
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <span style="font-size: 13px;">Sustain Time (Hours)</span>
-                        <input type="number" id="admSustain" class="multiplier-input" style="width: 60px;" value="6.0"
-                            step="0.5">
-                    </div>
-                    <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <span style="font-size: 13px;">Observation Days</span>
-                        <input type="number" id="admObsDays" class="multiplier-input" style="width: 60px;" value="1">
-                    </div>
-                    <button class="btn btn-primary" style="margin-top: 10px;" onclick="adminUpdateConfig()">Update
-                        Limits</button>
-                </div>
-            </div>
-
-
-
-            <!-- 4. Emergency Controls -->
-            <div class="card">
-                <div class="card-title">🚨 Emergency Controls</div>
-                <div id="admHaltStatus" style="font-weight: 800; font-size: 14px; margin-bottom: 12px; color: #10b981;">
-                    SYSTEM ACTIVE</div>
-
-                <div style="display: flex; flex-direction: column; gap: 8px;">
-                    <input type="text" id="admEmerReason" placeholder="Reason for action..."
-                        style="background: rgba(15, 23, 42, 0.4); border: 1px solid rgba(255,255,255,0.1); color: white; padding: 8px; border-radius: 6px; font-size: 12px;">
-
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-                        <button class="btn btn-danger" onclick="adminEmergency('HALT')">⛔ HALT TRADING</button>
-                        <button class="btn btn-success" onclick="adminEmergency('RESUME')">▶ RESUME</button>
-                        <button class="btn btn-danger" onclick="adminEmergency('FORCE_FLAT')">📉 FORCE FLAT</button>
-                        <button class="btn btn-secondary" onclick="adminEmergency('FORCE_OBS')">👀 FORCE
-                            OBS</button>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 5. Audit Log [ENHANCED] -->
-            <div class="card admin-wide">
-                <div class="card-title" style="display:flex; justify-content:space-between;">
-                    <span>📜 Decision Log & Audit Trail</span>
-                    <button class="btn btn-secondary" style="font-size:10px; padding: 4px 8px;"
-                        onclick="exportLogs()">Export CSV</button>
-                </div>
-                <div id="adminLogContainer"
-                    style="height: 300px; overflow-y: auto; background: rgba(0,0,0,0.3); padding: 10px; border-radius: 8px; font-family: monospace; font-size: 12px; color: #cbd5e1; display: flex; flex-direction: column; gap: 4px;">
-                    <!-- Logs injected here -->
-                </div>
-            </div>
-        </div>
     </div>
 
 
@@ -1803,9 +1328,8 @@
             document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
             button.classList.add('active');
             target.classList.add('active');
-            if (tabId === 'master-console') {
-                pollOrderIntents();
-                pollMasterConsole();
+            if (tabId === 'paper') {
+                loadPaperTrading();
             }
         }
 
@@ -1813,6 +1337,137 @@
             document.getElementById(modalId).classList.remove('active');
         }
 
+
+
+        // ===== PAPER TRADING =====
+        let paperTimer = null;
+        const paperEsc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        const paperMoney = v => (typeof v === 'number') ? '₹' + v.toLocaleString('en-IN', {maximumFractionDigits: 2}) : paperEsc(v);
+        const paperPnlColor = v => v > 0 ? '#10b981' : (v < 0 ? '#f43f5e' : '#e2e8f0');
+        const paperTrendBadge = t => `<span class="badge ${t === 'BULLISH' ? 'badge-bullish' : t === 'BEARISH' ? 'badge-bearish' : 'badge-neutral'}">${paperEsc(t)}</span>`;
+
+        function loadPaperTrading() {
+            loadPaperSuggestion();
+            refreshPaperTrades();
+            if (!paperTimer) {
+                paperTimer = setInterval(() => {
+                    const tab = document.getElementById('tab-paper');
+                    if (tab && tab.classList.contains('active')) refreshPaperTrades();
+                }, 60000);
+            }
+        }
+
+        function paperParams() {
+            return {
+                lots: Math.max(1, parseInt(document.getElementById('paperLots').value) || 1),
+                trigger: parseFloat(document.getElementById('paperTrigger').value) || 0.5
+            };
+        }
+
+        function loadPaperSuggestion() {
+            const box = document.getElementById('paperSuggestion');
+            box.innerHTML = 'Scanning trend and pricing legs…';
+            const p = paperParams();
+            fetch(`/api/paper/suggestion?lots=${p.lots}&trigger=${p.trigger}`)
+                .then(r => r.json())
+                .then(d => {
+                    if (!d.success) {
+                        box.innerHTML = `<span style="color:#fbbf24">${paperEsc(d.error)}</span>` +
+                            (d.needs_refresh ? ` <button class="btn btn-secondary" style="padding:4px 10px;font-size:11px" onclick="manualRefreshAll(); setTimeout(loadPaperSuggestion, 4000)">Refresh now</button>` : '');
+                        return;
+                    }
+                    renderPaperSuggestion(d.suggestion);
+                })
+                .catch(err => box.innerHTML = `<span style="color:#f43f5e">Error: ${paperEsc(err.message)}</span>`);
+        }
+
+        function renderPaperSuggestion(s) {
+            const legRows = s.legs.map(l => `<tr><td><span class="badge ${l.side === 'BUY' ? 'badge-bullish' : 'badge-bearish'}">${l.side}</span></td><td style="font-family:monospace">${paperEsc(l.symbol)}</td><td>${l.strike} ${l.opt_type}</td><td>${l.lots}</td><td>${l.ltp ? l.ltp.toFixed(2) : '<span style="color:#f43f5e">n/a</span>'}</td></tr>`).join('');
+            const hedgeRows = (s.pending_hedges || []).map(h => `<tr style="opacity:.75"><td><span class="badge badge-neutral">BUY on trigger</span></td><td style="font-family:monospace">${paperEsc(h.symbol)}</td><td>${h.strike} ${h.opt_type}</td><td>${s.lots}</td><td>${h.ltp ? h.ltp.toFixed(2) : '-'} <span style="font-size:11px;color:#94a3b8">(when futures ${h.direction === 'UP' ? '≥' : '≤'} ${h.trigger_price})</span></td></tr>`).join('');
+            const m = s.metrics || {};
+            const metricItems = Object.entries(m).map(([k, v]) => `<div><div class="stat-label">${paperEsc(k.replace(/_/g, ' '))}</div><div style="font-weight:700;color:#f8fafc">${k.includes('points') || k.includes('breakeven') || k === 'width' ? paperEsc(v) : paperMoney(v)}</div></div>`).join('');
+            const blocked = s.missing_quotes && s.missing_quotes.length;
+            document.getElementById('paperSuggestion').innerHTML = `
+                <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
+                    ${paperTrendBadge(s.trend)}
+                    <span style="font-size:16px;font-weight:800;color:#f8fafc">${paperEsc(s.strategy_label)}</span>
+                    <span style="color:#94a3b8">Futures ${s.underlying} · ATM ${s.atm} · Expiry ${paperEsc(s.expiry)} · Lot ${s.lot_size}</span>
+                </div>
+                <table class="table" style="width:100%"><thead><tr><th>SIDE</th><th>CONTRACT</th><th>STRIKE</th><th>LOTS</th><th>PRICE</th></tr></thead><tbody>${legRows}${hedgeRows}</tbody></table>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:14px 0;">${metricItems}</div>
+                <div style="display:flex;justify-content:flex-end;gap:10px;align-items:center">
+                    ${blocked ? '<span style="color:#f43f5e;font-size:12px">Some quotes are missing, so this trade can\'t start.</span>' : ''}
+                    <button class="btn btn-primary" ${blocked ? 'disabled' : ''} onclick="startPaperTrade(this)">▶ Start Paper Trade</button>
+                </div>`;
+        }
+
+        function startPaperTrade(btn) {
+            btn.disabled = true;
+            fetch('/api/paper/start', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(paperParams())})
+                .then(r => r.json())
+                .then(d => {
+                    btn.disabled = false;
+                    if (!d.success) {
+                        btn.insertAdjacentHTML('beforebegin', `<span style="color:#f43f5e;font-size:12px">${paperEsc(d.error)}</span>`);
+                        return;
+                    }
+                    loadPaperSuggestion();
+                    refreshPaperTrades();
+                })
+                .catch(err => { btn.disabled = false; console.warn(err); });
+        }
+
+        function refreshPaperTrades() {
+            fetch('/api/paper/refresh', {method: 'POST'})
+                .then(r => r.json())
+                .then(d => {
+                    renderPaperTrades(d.trades || [], d.trend);
+                    document.getElementById('paperLastUpdate').textContent = d.success
+                        ? 'Updated ' + new Date().toLocaleTimeString('en-IN') + (d.fut_ltp ? ' · Futures ' + d.fut_ltp : '')
+                        : (d.error || '');
+                })
+                .catch(err => console.warn('Paper refresh failed', err));
+        }
+
+        function closePaperTrade(id, btn) {
+            btn.disabled = true;
+            fetch('/api/paper/close/' + encodeURIComponent(id), {method: 'POST'}).then(r => r.json()).then(() => refreshPaperTrades());
+        }
+
+        function deletePaperTrade(id) {
+            fetch('/api/paper/delete/' + encodeURIComponent(id), {method: 'POST'}).then(() => refreshPaperTrades());
+        }
+
+        function paperTradeCard(t, currentTrend) {
+            const legs = t.legs.map(l => `<tr><td><span class="badge ${l.side === 'BUY' ? 'badge-bullish' : 'badge-bearish'}">${l.side}</span>${l.role === 'HEDGE' ? ' <span style="font-size:10px;color:#fbbf24">HEDGE</span>' : ''}</td><td style="font-family:monospace">${paperEsc(l.symbol)}</td><td>${l.lots}</td><td>${l.entry_price.toFixed(2)}</td><td>${(l.status === 'CLOSED' ? l.exit_price : l.ltp).toFixed(2)}</td><td style="color:${paperPnlColor(l.pnl)};font-weight:700">${paperMoney(l.pnl)}</td></tr>`).join('');
+            const pending = (t.pending_hedges || []).filter(h => !h.triggered).map(h => `<div style="font-size:12px;color:#94a3b8">⏳ Buy ${paperEsc(h.symbol)} when futures ${h.direction === 'UP' ? '≥' : '≤'} ${h.trigger_price}</div>`).join('');
+            const events = (t.events || []).slice(-4).map(e => `<div style="font-size:11px;color:#64748b">${paperEsc(new Date(e.at).toLocaleString('en-IN'))} · ${paperEsc(e.message)}</div>`).join('');
+            const trendWarn = t.status === 'OPEN' && currentTrend && currentTrend !== t.trend_at_entry
+                ? `<div style="margin:8px 0;padding:8px 10px;border-radius:8px;background:rgba(251,191,36,.12);color:#fbbf24;font-size:12px">Trend is now ${paperEsc(currentTrend)} (entered on ${paperEsc(t.trend_at_entry)}). Consider closing this trade.</div>` : '';
+            const actions = t.status === 'OPEN'
+                ? `<button class="btn btn-danger" style="padding:4px 12px;font-size:11px" onclick="closePaperTrade('${paperEsc(t.id)}', this)">Close</button>`
+                : `<button class="btn btn-secondary" style="padding:4px 12px;font-size:11px" onclick="deletePaperTrade('${paperEsc(t.id)}')">Delete</button>`;
+            return `<div style="border:1px solid rgba(255,255,255,.06);border-radius:12px;padding:14px;margin-bottom:14px;background:rgba(255,255,255,.02)">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+                    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${paperTrendBadge(t.trend_at_entry)}<b style="color:#f8fafc">${paperEsc(t.strategy_label)}</b><span style="font-size:12px;color:#94a3b8">${t.lots} lot(s) · entry futures ${t.underlying_entry} · now ${t.underlying_ltp} · opened ${paperEsc(new Date(t.opened_at).toLocaleString('en-IN'))}${t.closed_at ? ' · closed ' + paperEsc(new Date(t.closed_at).toLocaleString('en-IN')) : ''}</span></div>
+                    <div style="display:flex;gap:12px;align-items:center"><span style="font-size:18px;font-weight:800;color:${paperPnlColor(t.pnl)}">${paperMoney(t.pnl)}</span>${actions}</div>
+                </div>
+                ${trendWarn}
+                <table class="table" style="width:100%;margin-top:10px"><thead><tr><th>SIDE</th><th>CONTRACT</th><th>LOTS</th><th>ENTRY</th><th>${t.status === 'OPEN' ? 'LTP' : 'EXIT'}</th><th>P&amp;L</th></tr></thead><tbody>${legs}</tbody></table>
+                ${pending}${events}
+            </div>`;
+        }
+
+        function renderPaperTrades(trades, currentTrend) {
+            const open = trades.filter(t => t.status === 'OPEN');
+            const closed = trades.filter(t => t.status !== 'OPEN');
+            document.getElementById('paperOpenTrades').innerHTML = open.length ? open.map(t => paperTradeCard(t, currentTrend)).join('') : 'No open paper trades.';
+            const total = closed.reduce((a, t) => a + (t.pnl || 0), 0);
+            document.getElementById('paperClosedTrades').innerHTML = closed.length
+                ? `<div style="margin-bottom:10px">Realised P&amp;L across ${closed.length} trade(s): <b style="color:${paperPnlColor(total)}">${paperMoney(Math.round(total * 100) / 100)}</b></div>` + closed.map(t => paperTradeCard(t)).join('')
+                : 'No closed paper trades yet.';
+        }
+        // ===== END PAPER TRADING =====
 
         // ===== P&L SIMULATOR =====
 
@@ -3588,7 +3243,6 @@
         setInterval(updateClock, 1000);
 
         updateClock();
-        loadMailjetSettings();
         checkFyersCredentialStatus();
 
 
