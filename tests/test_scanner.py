@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.config import TIMEZONE
-from src.scanner import ai_review, fundamentals, history, runner, signals, storage, universe
+from src.scanner import ai_review, early, fundamentals, history, runner, signals, storage, universe
 
 
 @pytest.fixture(autouse=True)
@@ -210,6 +210,7 @@ def scanner(monkeypatch):
         "GOOD": breakout_frame(), "FLAT": frame_from(np.linspace(200, 100, 431))})
     monkeypatch.setattr(runner, "open_markets", lambda now=None: [])
     monkeypatch.setattr(fundamentals, "load", lambda c, cancelled: {"GOOD": {"score": 80.0}})
+    monkeypatch.setattr(fundamentals, "load_annual", lambda insts, cancelled: {})
     made = runner.Scanner(lambda: None)
     yield made
     made.stop()
@@ -335,3 +336,53 @@ def test_failed_logins_back_off(monkeypatch):
     with pytest.raises(Stop):
         scanner_app.keep_signed_in(Tokens(), sleep)
     assert waits == [1800, 3600, 7200, 14400, 21600]
+
+
+GROWING = {"2025-03-31": [100.0, 10.0], "2026-03-31": [130.0, 15.0]}
+
+
+def low_frame():
+    """More than halved, bottomed about five months ago, and quiet since."""
+    fall = np.linspace(200, 80, 300)
+    base = 88 + 3 * np.sin(np.arange(110) / 5)
+    return frame_from(np.concatenate([fall, base]))
+
+
+def test_low_and_growing_is_found_and_already_up_is_not():
+    frames = {"LOW": low_frame(), "UP": breakout_frame(), "FALLING": frame_from(np.linspace(200, 100, 410)),
+              "SHRINKING": low_frame(), "UNKNOWN": low_frame()}
+    annuals = {k: GROWING for k in ("LOW", "UP", "FALLING")}
+    annuals["SHRINKING"] = {"2025-03-31": [100.0, 10.0], "2026-03-31": [90.0, 5.0]}
+    got = early.analyse(frames, annuals)
+    assert [c["key"] for c in got["candidates"]] == ["LOW"]
+    c = got["candidates"][0]
+    assert c["from_52w_high_pct"] < -30 and c["profit_growth_year_pct"] == 50
+
+
+def test_results_count_only_after_they_were_published():
+    feats = early.features(low_frame(), GROWING)
+    known = pd.Timestamp("2026-03-31") + pd.Timedelta(days=90)
+    assert not feats["growing"][feats.index < known].any()
+    assert feats["growing"][feats.index >= known].all()
+
+
+def test_early_scores_never_use_future_prices():
+    f = walk(3)
+    full = early.features(f, GROWING)
+    pd.testing.assert_frame_equal(full.iloc[:1000], early.features(f.iloc[:1000], GROWING))
+
+
+def test_growth_skips_gaps_and_losses():
+    assert early.growth_table({"2023-03-31": [100, 5], "2026-03-31": [200, 9]}) == []
+    _, sales, profit = early.growth_table({"2025-03-31": [100, -5], "2026-03-31": [150, 9]})[0]
+    assert sales == pytest.approx(0.5) and np.isnan(profit)
+
+
+def test_scan_lists_low_growth_names_before_breakouts(scanner, monkeypatch):
+    monkeypatch.setattr(history, "fetch_yahoo", lambda insts: {"GOOD": breakout_frame(), "FLAT": low_frame()})
+    monkeypatch.setattr(fundamentals, "load_annual", lambda insts, cancelled: {"FLAT": GROWING, "GOOD": GROWING})
+    scanner.start()
+    wait_for(lambda: scanner.status()["state"]["phase"] == "closed")
+    result = scanner.status()["result"]
+    assert [(c["symbol"], c["status"]) for c in result["candidates"]] == [("FLAT", "LOW"), ("GOOD", "BREAKOUT")]
+    assert result["low"]["matches"] == 1

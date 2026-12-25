@@ -29,8 +29,8 @@
     <div class="card" style="margin-bottom:20px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
             <div style="max-width:720px;">
-                <div class="card-title" style="margin-bottom:4px;">🔍 Breakout Scanner</div>
-                <div class="scan-dim">Looks for NSE stocks and MCX futures that are breaking out, or are within 5% of breaking out, of a six-month range. It never places orders.</div>
+                <div class="card-title" style="margin-bottom:4px;">🔍 Growth Scanner</div>
+                <div class="scan-dim">Finds NSE stocks that are still low but whose business is growing: at least 30% under their year's high, no new low for three months, not yet up, with sales and profit rising. Stocks already breaking out are kept in separate lists. It never places orders.</div>
             </div>
             <div style="display:flex;gap:10px;">
                 <button id="scanStop" class="btn btn-secondary" style="display:none" onclick="stopScan()">Stop</button>
@@ -48,7 +48,7 @@
 
 <script>
     // ===== BREAKOUT SCANNER =====
-    let scanTimer = null, scanData = null, scanFilter = 'ALL', scanStamp = null;
+    let scanTimer = null, scanData = null, scanFilter = 'LOW', scanStamp = null;
     const scanOpen = new Set();
     const scanPct = (v, sign = true) => typeof v === 'number' ? `${sign && v > 0 ? '+' : ''}${v.toFixed(1)}%` : 'n/a';
     const scanFrac = v => typeof v === 'number' ? scanPct(v * 100) : 'n/a';
@@ -57,9 +57,9 @@
     const scanKv = (k, v) => `<div class="scan-kv"><span>${k}</span><b>${v}</b></div>`;
     const scanVerdict = {BUY_CANDIDATE: ['badge-bullish', 'Research now'], WATCH: ['badge-neutral', 'Watch'], AVOID: ['badge-bearish', 'Avoid']};
     const scanFilters = {
-        ALL: ['All', () => true], BREAKOUT: ['Broken out', c => c.status === 'BREAKOUT'],
-        NEAR: ['About to break out', c => c.status === 'NEAR'],
-        NSE: ['NSE stocks', c => c.market === 'NSE'], MCX: ['MCX futures', c => c.market === 'MCX']
+        LOW: ['Low with potential', c => c.status === 'LOW'], BREAKOUT: ['Already broken out', c => c.status === 'BREAKOUT'],
+        NEAR: ['Near a breakout', c => c.status === 'NEAR'],
+        MCX: ['MCX futures', c => c.market === 'MCX']
     };
 
     function loadScanner() {
@@ -105,7 +105,18 @@
         if (r && stamp !== scanStamp) { scanStamp = stamp; renderScan(); }
     }
 
+    function scanLowRecord(r) {
+        const a = r.low && r.low.record, b = r.low && r.low.baseline;
+        if (!a || !b) return '';
+        const row = (n, v) => `<tr><td>${n}</td><td>${v.count}</td><td>${scanPct(v.hit_2x, false)}</td><td>${scanPct(v.hit_3x, false)}</td><td>${scanPct(v.median_return)}</td><td>${scanPct(v.lost_20pct, false)}</td></tr>`;
+        return `<div class="card" style="margin-bottom:20px;"><div style="color:#f8fafc;font-weight:600;font-size:14px;">What happened to stocks like these in the past</div>
+            <div style="overflow-x:auto;margin-top:12px;"><table style="width:100%;font-size:13px;"><thead><tr><th>Bought</th><th>Cases</th><th>Touched 2x</th><th>Touched 3x</th><th>Typical return</th><th>Lost 20% or more</th></tr></thead>
+            <tbody>${row('Low with growing business', a)}${row('Any stock in the same period', b)}</tbody></table></div>
+            <div class="scan-dim" style="margin-top:10px;">Results are after 250 trading days, before costs. "Touched" means the price reached it at some point. This rests on a short period, because yearly results go back only about three years, and companies that collapsed are missing. Treat it as a hint, not proof.</div></div>`;
+    }
+
     function scanRecordCard(r) {
+        if (scanFilter === 'LOW') return scanLowRecord(r);
         const b = r.markets.NSE && r.markets.NSE.baseline;
         if (!b) return '';
         const rows = Object.entries(r.markets.NSE.records).filter(([, v]) => v && v.count >= 30)
@@ -129,7 +140,7 @@
         const list = r.candidates.filter(scanFilters[scanFilter][1]);
         const counts = Object.entries(r.markets).map(([m, v]) => `${v.analysed} ${m === 'NSE' ? 'stocks' : 'commodities'}`).join(' and ');
         document.getElementById('scanResults').innerHTML = list.length ? list.map(scanRow).join('')
-            : `<div class="card scan-dim">${r.candidates.length ? 'Nothing in this filter.' : `Checked ${counts}. None passed the breakout rules this time.`}</div>`;
+            : `<div class="card scan-dim">${r.candidates.length ? 'Nothing passes this rule right now.' : `Checked ${counts}. None passed the rules this time.`}</div>`;
         document.querySelectorAll('#scanResults .scan-row').forEach(d => d.addEventListener('toggle', () =>
             d.open ? scanOpen.add(d.dataset.key) : scanOpen.delete(d.dataset.key)));
     }
@@ -143,6 +154,7 @@
 
     function scanRow(c) {
         const f = c.fundamentals, h = c.history.similar, own = c.history.own, t = c.technical, ai = c.ai;
+        const low = c.status === 'LOW';
         const part = (n, v) => `<div><span>${n}</span><b>${v == null ? '–' : Math.round(v)}</b></div>`;
         const v = ai && scanVerdict[ai.verdict];
         const record = h && h.count >= 30
@@ -153,12 +165,12 @@
             <div><b style="color:#f8fafc">${paperEsc(c.symbol)}</b><div class="scan-dim">${paperEsc(c.name)}${c.contract ? ' · ' + paperEsc(c.contract.replace('MCX:', '')) : ''}</div></div>
             <div><b style="color:#f8fafc">₹${scanNum(c.price)}</b><div class="scan-dim">${c.live ? 'Live' : 'Close of ' + paperEsc(c.as_of)}</div></div>
             <div>${scanSpark(c.spark, c.return_12m > 0)}</div>
-            <div class="scan-parts">${part('Technical', t.score)}${part('Business', f && f.score)}${part('History', c.history.score)}${part('AI', ai && ai.conviction)}</div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="badge ${c.status === 'BREAKOUT' ? 'badge-bullish' : 'badge-neutral'}">${c.status === 'BREAKOUT' ? 'Broken out' : 'Near breakout'}</span>${v ? `<span class="badge ${v[0]}">AI: ${v[1]}</span>` : ''}</div>
+            <div class="scan-parts">${part(low ? 'Setup' : 'Technical', t.score)}${part('Business', f && f.score)}${low ? '' : part('History', c.history.score)}${part('AI', ai && ai.conviction)}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="badge ${c.status === 'BREAKOUT' ? 'badge-bullish' : 'badge-neutral'}">${low ? Math.round(-c.from_52w_high_pct) + '% below high' : c.status === 'BREAKOUT' ? 'Broken out' : 'Near breakout'}</span>${v ? `<span class="badge ${v[0]}">AI: ${v[1]}</span>` : ''}</div>
         </summary><div class="scan-body">
-            <div><h4>AI view</h4>${ai ? `<p>${paperEsc(ai.view)}</p><p style="margin-top:8px"><b>Upside:</b> ${paperEsc(ai.upside_case)}</p><p style="margin-top:8px"><b>Main risk:</b> ${paperEsc(ai.main_risk)}</p><p style="margin-top:8px"><b>Would change the view:</b> ${paperEsc(ai.what_would_change_my_mind)}</p>` : 'No AI view for this one. Claude reviews only the 12 highest-ranked names.'}</div>
-            <div><h4>Price and levels</h4>${scanKv('Breakout level', '₹' + scanNum(c.breakout_level))}${scanKv('Setup fails below', '₹' + scanNum(c.stop_level))}${scanKv('Fall to that level', '-' + scanPct(c.risk_pct, false))}${scanKv('Volume vs 50-day average', scanNum(c.volume_ratio) + 'x')}${scanKv('Past 3 months', `<span style="color:${scanTone(c.return_3m)}">${scanPct(c.return_3m)}</span>`)}${scanKv('Past 12 months', `<span style="color:${scanTone(c.return_12m)}">${scanPct(c.return_12m)}</span>`)}${scanKv(c.market === 'NSE' ? 'Stronger than' : 'Strength vs its own past year', scanNum(c.rs_rank) + (c.market === 'NSE' ? '% of stocks' : ' / 100'))}</div>
-            <div><h4>Business</h4>${c.market === 'MCX' ? 'Commodities have no company fundamentals.' : !f ? 'No fundamentals available.' : scanKv('Sales growth (yearly)', scanFrac(f.revenue_growth)) + scanKv('Profit growth (yearly)', scanFrac(f.earnings_growth)) + scanKv('Return on equity', scanFrac(f.roe)) + scanKv('Net margin', scanFrac(f.net_margin)) + scanKv('Debt to equity', typeof f.debt_to_equity === 'number' ? scanPct(f.debt_to_equity, false) : 'n/a') + scanKv('Price to earnings', scanNum(f.pe)) + scanKv('Market value', typeof f.market_cap === 'number' ? '₹' + scanNum(Math.round(f.market_cap / 1e7)) + ' cr' : 'n/a')}</div>
+            <div><h4>AI view</h4>${ai ? `<p>${paperEsc(ai.view)}</p><p style="margin-top:8px"><b>Upside:</b> ${paperEsc(ai.upside_case)}</p><p style="margin-top:8px"><b>Main risk:</b> ${paperEsc(ai.main_risk)}</p><p style="margin-top:8px"><b>Would change the view:</b> ${paperEsc(ai.what_would_change_my_mind)}</p>` : 'No AI view for this one. Claude reviews up to 12 names, the low-priced ones first.'}</div>
+            <div><h4>Price and levels</h4>${low ? scanKv("Year's high", '₹' + scanNum(c.high_52w)) + scanKv("Above the year's low", scanPct(c.from_52w_low_pct)) + scanKv('Above its 50-day average', c.above_50d ? 'Yes' : 'Not yet') : scanKv('Breakout level', '₹' + scanNum(c.breakout_level))}${scanKv('Setup fails below', '₹' + scanNum(c.stop_level))}${scanKv('Fall to that level', '-' + scanPct(c.risk_pct, false))}${scanKv('Volume vs 50-day average', scanNum(c.volume_ratio) + 'x')}${scanKv('Past 3 months', `<span style="color:${scanTone(c.return_3m)}">${scanPct(c.return_3m)}</span>`)}${scanKv('Past 12 months', `<span style="color:${scanTone(c.return_12m)}">${scanPct(c.return_12m)}</span>`)}${low ? '' : scanKv(c.market === 'NSE' ? 'Stronger than' : 'Strength vs its own past year', scanNum(c.rs_rank) + (c.market === 'NSE' ? '% of stocks' : ' / 100'))}</div>
+            <div><h4>Business</h4>${c.market === 'MCX' ? 'Commodities have no company fundamentals.' : !f ? 'No fundamentals available.' : (low ? scanKv('Sales growth, last full year', scanPct(c.sales_growth_year_pct)) + scanKv('Profit growth, last full year', scanPct(c.profit_growth_year_pct)) : '') + scanKv('Sales growth, latest quarter', scanFrac(f.revenue_growth)) + scanKv('Profit growth, latest quarter', scanFrac(f.earnings_growth)) + scanKv('Return on equity', scanFrac(f.roe)) + scanKv('Net margin', scanFrac(f.net_margin)) + scanKv('Debt to equity', typeof f.debt_to_equity === 'number' ? scanPct(f.debt_to_equity, false) : 'n/a') + scanKv('Price to earnings', scanNum(f.pe)) + scanKv('Market value', typeof f.market_cap === 'number' ? '₹' + scanNum(Math.round(f.market_cap / 1e7)) + ' cr' : 'n/a')}</div>
             <div><h4>What similar setups did next</h4>${record}${own ? `<div class="scan-dim" style="margin-top:8px">This name alone: ${own.count} past signal${own.count > 1 ? 's' : ''}, typical 12-month return ${scanPct(own.median_return)}.</div>` : ''}</div>
         </div></details>`;
     }

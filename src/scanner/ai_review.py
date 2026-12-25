@@ -14,9 +14,15 @@ MAX_REVIEWS = 12           # names reviewed per scan
 MAX_CALLS_PER_DAY = 8      # cost ceiling, however often Scan is pressed
 CACHE_FILE = "ai_reviews.json"
 
-SYSTEM = """You are a sceptical Indian-markets analyst reviewing breakout candidates that a rules-based \
+SYSTEM = """You are a sceptical Indian-markets analyst reviewing candidates that a rules-based \
 scanner picked from NSE stocks and MCX futures. The reader is deciding what deserves their own research \
 for a holding period of up to 12 months and hopes to find moves of 2x or more.
+
+Candidates with status LOW are what the reader wants most: stocks at least 30% under their 52-week high \
+that have stopped making new lows while yearly sales and profit grew. For these the key question is whether the \
+price is wrong or the fall is deserved. Look for a value trap: one-off profit, slowing recent growth, debt, a \
+fading theme, still-high valuation. Do not mark them down merely because the price has not turned up yet. \
+The other statuses (BREAKOUT, NEAR) are names already rising.
 
 Judge each candidate on the supplied data: quality of the base and breakout, volume, relative strength, \
 whether the business is growing profitably, valuation, and what the historical record of the same setup says. \
@@ -53,7 +59,8 @@ def configured():
 def _payload(candidate):
     keep = ("key", "name", "industry", "market", "status", "price", "as_of", "breakout_level", "stop_level",
             "volume_ratio", "from_52w_high_pct", "return_3m", "return_12m", "rs_rank", "turnover_cr",
-            "technical", "fundamentals", "history")
+            "technical", "high_52w", "from_52w_low_pct", "above_50d", "sales_growth_year_pct",
+            "profit_growth_year_pct", "fundamentals", "history")
     return {k: candidate.get(k) for k in keep}
 
 
@@ -72,8 +79,10 @@ def _call(candidates, baseline):
             "today": datetime.now(TIMEZONE).strftime("%Y-%m-%d"),
             "field_notes": "Percent fields are in percent. fundamentals growth, roe and margin are fractions; "
                            "debt_to_equity is percent; market_cap is rupees. history.similar is how past signals "
-                           "with the same status and score band did over 12 months; baseline is the same "
-                           "stocks bought on ordinary days. The stock list is today's, so past results are "
+                           "with the same status (and score band, for breakouts) did over 12 months; "
+                           "baseline is what stocks bought on ordinary days did, with LOW as its own period. "
+                           "sales_growth_year_pct and profit_growth_year_pct are the last full financial year; "
+                           "fundamentals growth is the latest reported quarter against a year earlier. The stock list is today's, so past results are "
                            "flattered by survivorship.",
             "baseline": baseline,
             "candidates": [_payload(c) for c in candidates]}, ensure_ascii=False)}])

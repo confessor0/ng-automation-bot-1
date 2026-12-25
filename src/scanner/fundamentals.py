@@ -1,5 +1,6 @@
 """Company fundamentals from Yahoo, scored 0-100. Cached for a week."""
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from src.scanner import storage
 
@@ -73,3 +74,55 @@ def load(candidates, cancelled=lambda: False):
     if changed:
         storage.write_json(CACHE_FILE, cache)
     return out
+
+
+ANNUAL_FILE = "annual_results.json"
+ANNUAL_SECONDS = 14 * 86400
+ANNUAL_RETRY_SECONDS = 86400
+ANNUAL_MAX_FAILURES = 40
+
+
+def _fetch_annual(yahoo_symbol):
+    import yfinance as yf
+    table = yf.Ticker(yahoo_symbol).income_stmt
+    if table is None or table.empty or not {"Total Revenue", "Net Income"} <= set(table.index):
+        return {}
+    out = {}
+    for day in table.columns:
+        sales, profit = table.at["Total Revenue", day], table.at["Net Income", day]
+        if sales == sales and profit == profit:
+            out[day.strftime("%Y-%m-%d")] = [float(sales), float(profit)]
+    return out
+
+
+def load_annual(instruments, cancelled=lambda: False):
+    """{symbol: {year end: [sales, profit]}} for the last few years of every stock."""
+    cache = storage.read_json(ANNUAL_FILE, {})
+    now = time.time()
+
+    def stale(inst):
+        entry = cache.get(inst["symbol"])
+        return not entry or now - entry["at"] > (ANNUAL_SECONDS if entry["years"] else ANNUAL_RETRY_SECONDS)
+
+    failures = []
+
+    def fetch(inst):
+        if cancelled() or len(failures) >= ANNUAL_MAX_FAILURES:  # Yahoo is refusing: stop asking
+            return None
+        try:
+            return inst["symbol"], _fetch_annual(inst["yahoo"])
+        except Exception as exc:
+            failures.append(exc)
+            return None
+
+    todo = [i for i in instruments if stale(i)]
+    if todo:
+        with ThreadPoolExecutor(5) as pool:
+            for got in pool.map(fetch, todo):
+                if got and (got[1] or got[0] not in cache):
+                    cache[got[0]] = {"at": now, "years": got[1]}
+        if failures:
+            print(f"Scanner: yearly results failed for {len(failures)} stocks, e.g. {failures[0]}")
+        storage.write_json(ANNUAL_FILE, cache)
+    wanted = {i["symbol"] for i in instruments}
+    return {s: e["years"] for s, e in cache.items() if s in wanted and e["years"]}
