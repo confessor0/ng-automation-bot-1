@@ -281,3 +281,57 @@ def test_scanner_code_cannot_place_orders():
     text = "".join(open(os.path.join(folder, f), encoding="utf-8").read()
                    for f in os.listdir(folder) if f.endswith(".py"))
     assert "place_order" not in text and "order_executor" not in text
+
+
+def test_scanner_only_mode_refuses_every_order(monkeypatch):
+    from src.broker import FyersConnector
+    sent = []
+
+    class Fyers:
+        def place_order(self, data):
+            sent.append(data)
+            return {"s": "ok", "id": "1"}
+
+        def positions(self):
+            return {"s": "ok", "netPositions": [{"symbol": "X", "netQty": 1}]}
+    broker = FyersConnector()
+    broker.fyers = Fyers()
+    monkeypatch.setenv("ORDERS_DISABLED", "true")
+    assert broker.place_order("X", "BUY", 1)["s"] == "error"
+    assert broker.close_position("X", 1)["s"] == "error"
+    assert sent == []
+    monkeypatch.setenv("ORDERS_DISABLED", "false")
+    assert broker.place_order("X", "BUY", 1)["s"] == "ok" and len(sent) == 1
+
+
+def test_only_the_broker_sends_orders():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    calls = []
+    for folder in (root, os.path.join(root, "src")):
+        for name in os.listdir(folder):
+            if name.endswith(".py"):
+                text = open(os.path.join(folder, name), encoding="utf-8").read()
+                calls += [name] * text.count("fyers.place_order(")
+                assert "place_basket_orders" not in text and "exit_positions(" not in text
+    assert calls == ["broker.py"]
+
+
+def test_failed_logins_back_off(monkeypatch):
+    monkeypatch.setenv("ORDERS_DISABLED", "")
+    import scanner_app
+    waits = []
+
+    class Stop(Exception):
+        pass
+
+    class Tokens:
+        is_token_valid = staticmethod(lambda: False)
+        ensure_valid_token = staticmethod(lambda: None)
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 5:
+            raise Stop
+    with pytest.raises(Stop):
+        scanner_app.keep_signed_in(Tokens(), sleep)
+    assert waits == [1800, 3600, 7200, 14400, 21600]
