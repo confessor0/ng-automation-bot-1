@@ -5,12 +5,11 @@ import traceback
 from datetime import datetime, time as dtime
 
 from src.config import TIMEZONE
-from src.scanner import ai_review, fundamentals, history, signals, storage, universe
+from src.scanner import ai_review, early, fundamentals, history, signals, storage, universe
 
 RESULT_FILE = "last_result.json"
 REFRESH_SECONDS = 120
 PAGE_IDLE_SECONDS = 90          # the page polls every few seconds; silence means it closed
-FUNDAMENTALS_SHORTLIST = 40
 SHOW_PER_MARKET = 40
 WEIGHTS = {"technical": 0.45, "fundamental": 0.25, "history": 0.15, "ai": 0.15}
 HOURS = {"NSE": (dtime(9, 15), dtime(15, 35)), "MCX": (dtime(9, 0), dtime(23, 55))}
@@ -31,6 +30,11 @@ def overall(candidate):
              "ai": (candidate.get("ai") or {}).get("conviction")}
     have = {k: v for k, v in parts.items() if v is not None}
     return round(sum(WEIGHTS[k] * v for k, v in have.items()) / sum(WEIGHTS[k] for k in have), 1)
+
+
+def rank(candidate):
+    """Low-priced growth names first, then breakouts, each by overall score."""
+    return candidate["status"] != "LOW", -candidate["overall"]
 
 
 class Scanner:
@@ -148,17 +152,29 @@ class Scanner:
             return
         if not frames["NSE"] and not frames["MCX"]:
             raise RuntimeError("No price history could be loaded. Check the Fyers connection and try again.")
+        self._set(flag, message="Reading yearly sales and profit for every stock")
+        results = fundamentals.load_annual([i for i in instruments if i["market"] == "NSE"], flag.is_set)
+        if flag.is_set():
+            return
+        self._set(flag, message="Scoring")
+        low = early.analyse(frames["NSE"], {f"NSE:{s}": years for s, years in results.items()})
+        if not low["analysed"]:
+            notes.append("Yearly company results could not be loaded, so the low-priced growth list is empty.")
         groups = {"NSE": signals.analyse_group(frames["NSE"]),
                   "MCX": signals.analyse_group(frames["MCX"], min_turnover=0, peers=False)}
 
         candidates = []
-        for market, group in groups.items():
-            for c in group["candidates"][:SHOW_PER_MARKET]:
+        low_keys = {c["key"] for c in low["candidates"]}
+        shown = [("NSE", low["candidates"][:SHOW_PER_MARKET])] + [
+            (market, [c for c in group["candidates"] if c["key"] not in low_keys][:SHOW_PER_MARKET])
+            for market, group in groups.items()]
+        for market, found in shown:
+            for c in found:
                 inst = by_key[c["key"]]
                 candidates.append(dict(c, symbol=inst["symbol"], name=inst["name"], market=market,
                                        industry=inst["industry"], contract=inst.get("contract"),
                                        live=c["key"] in live))
-        stocks = [c for c in candidates if c["market"] == "NSE"][:FUNDAMENTALS_SHORTLIST]
+        stocks = [c for c in candidates if c["market"] == "NSE"]
         self._set(flag, phase="fundamentals", message=f"Reading fundamentals for {len(stocks)} shortlisted stocks")
         facts = fundamentals.load([by_key[c["key"]] for c in stocks], flag.is_set)
         for c in candidates:
@@ -166,24 +182,24 @@ class Scanner:
             c["overall"] = overall(c)
         if stocks and not facts:
             notes.append("Fundamentals could not be loaded, so stocks are ranked without them.")
-        candidates.sort(key=lambda c: c["overall"], reverse=True)
-        self._publish(flag, candidates, groups, instruments, notes)  # show results before the slower AI step
+        candidates.sort(key=rank)
+        self._publish(flag, candidates, groups, low, instruments, notes)  # show results before the slower AI step
 
         if candidates and ai_review.configured():
             self._set(flag, phase="ai", message="Claude is reviewing the strongest names")
         if flag.is_set():
             return
-        baselines = {m: g["baseline"] for m, g in groups.items()}
+        baselines = dict({m: g["baseline"] for m, g in groups.items()}, LOW=low["baseline"])
         reviews, message = ai_review.review(candidates, baselines) if candidates else ({}, None)
         if message:
             notes.append(message)
         for c in candidates:
             c["ai"] = reviews.get(c["key"])
             c["overall"] = overall(c)
-        candidates.sort(key=lambda c: c["overall"], reverse=True)
-        self._publish(flag, candidates, groups, instruments, notes)
+        candidates.sort(key=rank)
+        self._publish(flag, candidates, groups, low, instruments, notes)
 
-    def _publish(self, flag, candidates, groups, instruments, notes):
+    def _publish(self, flag, candidates, groups, low, instruments, notes):
         if flag.is_set():
             return
         self.result = {
@@ -191,6 +207,8 @@ class Scanner:
             "markets": {m: {"listed": sum(i["market"] == m for i in instruments), "analysed": g["analysed"],
                             "matches": len(g["candidates"]), "baseline": g["baseline"], "records": g["records"]}
                         for m, g in groups.items()},
+            "low": {"analysed": low["analysed"], "matches": len(low["candidates"]),
+                    "record": low["record"], "baseline": low["baseline"]},
             "notes": notes, "candidates": [dict(c) for c in candidates]}
         try:
             storage.write_json(RESULT_FILE, self.result)

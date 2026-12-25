@@ -132,6 +132,10 @@ class FyersConnector:
         Side: 1 (BUY), -1 (SELL)
         Returns: {"s": "ok", "id": order_id} or {"s": "error", "message": "reason"}
         """
+        if os.environ.get("ORDERS_DISABLED", "").lower() == "true":
+            print(f"{Fore.YELLOW}Order refused: this server runs in scanner-only mode.{Style.RESET_ALL}")
+            return {"s": "error", "message": "Orders are switched off on this server (scanner-only mode)"}
+
         if not self.fyers:
             print(f"{Fore.RED}❌ Cannot Place Order: Broker Not Connected.{Style.RESET_ALL}")
             return {"s": "error", "message": "Broker Not Connected"}
