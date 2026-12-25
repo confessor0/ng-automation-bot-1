@@ -2808,6 +2808,40 @@ def paper_delete(trade_id):
     return jsonify({"success": True})
 
 
+# ============================================================================
+# BREAKOUT SCANNER (read-only - never places broker orders)
+# ============================================================================
+
+def _scanner():
+    from src.scanner.runner import get_scanner
+    return get_scanner(ensure_broker_connected)
+
+
+@app.route('/api/scanner/start', methods=['POST'])
+def scanner_start():
+    denied = _paper_auth()
+    if denied:
+        return denied
+    return jsonify({"success": True, "started": _scanner().start()})
+
+
+@app.route('/api/scanner/stop', methods=['POST'])
+def scanner_stop():
+    denied = _paper_auth()
+    if denied:
+        return denied
+    _scanner().stop()
+    return jsonify({"success": True})
+
+
+@app.route('/api/scanner/status', methods=['GET'])
+def scanner_status():
+    denied = _paper_auth()
+    if denied:
+        return denied
+    return jsonify({"success": True, **_scanner().status()})
+
+
 def run_web_server():
     from src.config import WEB_PORT
     print(f"🚀 Web Interface Launching on http://0.0.0.0:{WEB_PORT}")
