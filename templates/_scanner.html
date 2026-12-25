@@ -1,0 +1,166 @@
+<style>
+    .scan-row { border: 1px solid rgba(148,163,184,.16); border-radius: 12px; margin-bottom: 10px; background: rgba(15,23,42,.45); }
+    .scan-row > summary { display: grid; grid-template-columns: 56px minmax(170px,1.6fr) minmax(120px,1fr) 130px minmax(180px,1.4fr) 110px; gap: 14px; align-items: center; padding: 12px 14px; cursor: pointer; list-style: none; }
+    .scan-row > summary::-webkit-details-marker { display: none; }
+    .scan-row > summary:focus-visible { outline: 2px solid #60a5fa; border-radius: 12px; }
+    .scan-row[open] > summary { border-bottom: 1px solid rgba(148,163,184,.12); }
+    .scan-score { font-size: 20px; font-weight: 800; color: #f8fafc; font-variant-numeric: tabular-nums; }
+    .scan-dim { font-size: 12px; color: #94a3b8; line-height: 1.45; }
+    .scan-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; padding: 16px 14px; font-size: 13px; color: #cbd5e1; line-height: 1.55; }
+    .scan-body h4 { font-size: 13px; color: #f8fafc; margin-bottom: 8px; }
+    .scan-kv { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+    .scan-kv b { color: #f8fafc; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .scan-parts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .scan-parts span { display: block; font-size: 10px; color: #94a3b8; }
+    .scan-parts b { font-size: 13px; color: #e2e8f0; font-variant-numeric: tabular-nums; }
+    .scan-bar { height: 6px; border-radius: 3px; background: rgba(148,163,184,.18); overflow: hidden; margin-top: 10px; }
+    .scan-bar > i { display: block; height: 100%; background: #3b82f6; transition: width .4s; }
+    .scan-note { font-size: 12px; color: #fbbf24; margin-top: 8px; }
+    .scan-filter { padding: 6px 12px; border-radius: 8px; border: 1px solid rgba(148,163,184,.2); background: transparent; color: #94a3b8; font-size: 12px; cursor: pointer; }
+    .scan-filter.on { background: rgba(59,130,246,.18); color: #bfdbfe; border-color: rgba(59,130,246,.45); }
+    @media (max-width: 900px) {
+        .scan-row > summary { grid-template-columns: 48px 1fr auto; }
+        .scan-row > summary > :nth-child(4), .scan-row > summary > :nth-child(5) { display: none; }
+        .scan-row > summary > :nth-child(6) { grid-column: 2 / -1; }
+    }
+</style>
+
+<div id="tab-scanner" class="tab-content">
+    <div class="card" style="margin-bottom:20px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
+            <div style="max-width:720px;">
+                <div class="card-title" style="margin-bottom:4px;">🔍 Breakout Scanner</div>
+                <div class="scan-dim">Looks for NSE stocks and MCX futures that are breaking out, or are within 5% of breaking out, of a six-month range. It never places orders.</div>
+            </div>
+            <div style="display:flex;gap:10px;">
+                <button id="scanStop" class="btn btn-secondary" style="display:none" onclick="stopScan()">Stop</button>
+                <button id="scanStart" class="btn btn-primary" onclick="startScan()">Scan</button>
+            </div>
+        </div>
+        <div id="scanStatus" class="scan-dim" role="status" style="margin-top:12px;"></div>
+        <div id="scanBar" class="scan-bar" style="display:none"><i style="width:0"></i></div>
+        <div id="scanNotes"></div>
+    </div>
+    <div id="scanRecord"></div>
+    <div id="scanFilters" style="display:none;gap:8px;flex-wrap:wrap;margin-bottom:12px;"></div>
+    <div id="scanResults"></div>
+</div>
+
+<script>
+    // ===== BREAKOUT SCANNER =====
+    let scanTimer = null, scanData = null, scanFilter = 'ALL', scanStamp = null;
+    const scanOpen = new Set();
+    const scanPct = (v, sign = true) => typeof v === 'number' ? `${sign && v > 0 ? '+' : ''}${v.toFixed(1)}%` : 'n/a';
+    const scanFrac = v => typeof v === 'number' ? scanPct(v * 100) : 'n/a';
+    const scanNum = v => typeof v === 'number' ? v.toLocaleString('en-IN', {maximumFractionDigits: 2}) : 'n/a';
+    const scanTone = v => v > 0 ? '#34d399' : v < 0 ? '#fb7185' : '#e2e8f0';
+    const scanKv = (k, v) => `<div class="scan-kv"><span>${k}</span><b>${v}</b></div>`;
+    const scanVerdict = {BUY_CANDIDATE: ['badge-bullish', 'Research now'], WATCH: ['badge-neutral', 'Watch'], AVOID: ['badge-bearish', 'Avoid']};
+    const scanFilters = {
+        ALL: ['All', () => true], BREAKOUT: ['Broken out', c => c.status === 'BREAKOUT'],
+        NEAR: ['About to break out', c => c.status === 'NEAR'],
+        NSE: ['NSE stocks', c => c.market === 'NSE'], MCX: ['MCX futures', c => c.market === 'MCX']
+    };
+
+    function loadScanner() {
+        pollScan();
+        if (!scanTimer) scanTimer = setInterval(() => {
+            if (document.getElementById('tab-scanner').classList.contains('active')) pollScan();
+        }, 3000);
+    }
+
+    async function scanFetch(path, method = 'GET') {
+        const r = await fetch('/api/scanner/' + path, {method});
+        if (r.status === 401) throw new Error('Your login has expired. Reload the page and sign in again.');
+        if (!r.ok) throw new Error('The server returned an error (' + r.status + ').');
+        return r.json();
+    }
+    const scanFail = e => { document.getElementById('scanStatus').textContent = e.message || 'Could not reach the server.'; };
+
+    async function startScan() {
+        const btn = document.getElementById('scanStart');
+        btn.disabled = true;
+        try { await scanFetch('start', 'POST'); await pollScan(); } catch (e) { btn.disabled = false; scanFail(e); }
+    }
+    async function stopScan() { try { await scanFetch('stop', 'POST'); await pollScan(); } catch (e) { scanFail(e); } }
+
+    async function pollScan() {
+        try { scanData = await scanFetch('status'); } catch (e) { return scanFail(e); }
+        const s = scanData.state, r = scanData.result;
+        const btn = document.getElementById('scanStart');
+        btn.disabled = s.running;
+        btn.textContent = s.running ? (s.phase === 'live' || s.phase === 'closed' ? 'Scanning live' : 'Scanning…') : (r ? 'Scan again' : 'Scan');
+        document.getElementById('scanStop').style.display = s.running ? '' : 'none';
+        const loading = s.running && s.phase === 'history' && s.total;
+        const when = r ? `Last scan ${new Date(r.scanned_at).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short'})} IST. ` : '';
+        document.getElementById('scanStatus').textContent = s.error ? `Scan failed: ${s.error}`
+            : loading ? `${s.message}: ${s.done} of ${s.total}. The first scan of the day takes longest.`
+            : when + (s.message || (r ? '' : 'Press Scan to begin.'));
+        const bar = document.getElementById('scanBar');
+        bar.style.display = loading ? '' : 'none';
+        if (loading) bar.firstElementChild.style.width = (100 * s.done / s.total) + '%';
+        const aiOff = !scanData.ai_configured && !r ? ['The AI view is off until ANTHROPIC_API_KEY is added to the service variables.'] : [];
+        document.getElementById('scanNotes').innerHTML = [...(r ? r.notes : []), ...aiOff].map(n => `<div class="scan-note">${paperEsc(n)}</div>`).join('');
+        const stamp = r ? r.scanned_at + r.candidates.filter(c => c.ai).length : null;
+        if (r && stamp !== scanStamp) { scanStamp = stamp; renderScan(); }
+    }
+
+    function scanRecordCard(r) {
+        const b = r.markets.NSE && r.markets.NSE.baseline;
+        if (!b) return '';
+        const rows = Object.entries(r.markets.NSE.records).filter(([, v]) => v && v.count >= 30)
+            .sort(([a], [c]) => a.localeCompare(c)).map(([k, v]) => {
+                const [status, band] = k.split('|');
+                return `<tr><td>${status === 'BREAKOUT' ? 'Broken out' : 'About to break out'}, score ${band}</td><td>${v.count}</td><td>${scanPct(v.hit_2x, false)}</td><td>${scanPct(v.hit_3x, false)}</td><td>${scanPct(v.median_return)}</td><td>${scanPct(v.lost_20pct, false)}</td></tr>`;
+            }).join('');
+        return `<details class="card" style="margin-bottom:20px;"><summary style="cursor:pointer;color:#f8fafc;font-weight:600;font-size:14px;">How these signals have actually done on NSE</summary>
+            <div style="overflow-x:auto;margin-top:12px;"><table style="width:100%;font-size:13px;"><thead><tr><th>Bought on</th><th>Cases</th><th>Touched 2x</th><th>Touched 3x</th><th>Typical return</th><th>Lost 20% or more</th></tr></thead>
+            <tbody>${rows}<tr><td>Any ordinary day (comparison)</td><td>${b.count}</td><td>${scanPct(b.hit_2x, false)}</td><td>${scanPct(b.hit_3x, false)}</td><td>${scanPct(b.median_return)}</td><td>${scanPct(b.lost_20pct, false)}</td></tr></tbody></table></div>
+            <div class="scan-dim" style="margin-top:10px;">Each case buys at the next day's open and holds 250 trading days, before costs. "Touched" means the high reached it at some point, not that it stayed there. The list is today's stocks, so companies that collapsed and left the index are missing and real results would have been worse. Most of these years were also strong for Indian shares.</div></details>`;
+    }
+
+    function renderScan() {
+        const r = scanData.result;
+        document.getElementById('scanRecord').innerHTML = scanRecordCard(r);
+        const bar = document.getElementById('scanFilters');
+        bar.style.display = r.candidates.length ? 'flex' : 'none';
+        bar.innerHTML = Object.entries(scanFilters).map(([k, [label, test]]) =>
+            `<button class="scan-filter ${k === scanFilter ? 'on' : ''}" aria-pressed="${k === scanFilter}" onclick="scanFilter='${k}';renderScan()">${label} (${r.candidates.filter(test).length})</button>`).join('');
+        const list = r.candidates.filter(scanFilters[scanFilter][1]);
+        const counts = Object.entries(r.markets).map(([m, v]) => `${v.analysed} ${m === 'NSE' ? 'stocks' : 'commodities'}`).join(' and ');
+        document.getElementById('scanResults').innerHTML = list.length ? list.map(scanRow).join('')
+            : `<div class="card scan-dim">${r.candidates.length ? 'Nothing in this filter.' : `Checked ${counts}. None passed the breakout rules this time.`}</div>`;
+        document.querySelectorAll('#scanResults .scan-row').forEach(d => d.addEventListener('toggle', () =>
+            d.open ? scanOpen.add(d.dataset.key) : scanOpen.delete(d.dataset.key)));
+    }
+
+    function scanSpark(p, up) {
+        if (!p || p.length < 2) return '';
+        const lo = Math.min(...p), hi = Math.max(...p), span = hi - lo || 1;
+        const pts = p.map((v, i) => `${(i / (p.length - 1) * 118 + 1).toFixed(1)},${(31 - (v - lo) / span * 28).toFixed(1)}`).join(' ');
+        return `<svg width="120" height="34" role="img" aria-label="Price over the past year"><polyline points="${pts}" fill="none" stroke="${up ? '#34d399' : '#fb7185'}" stroke-width="1.5"/></svg>`;
+    }
+
+    function scanRow(c) {
+        const f = c.fundamentals, h = c.history.similar, own = c.history.own, t = c.technical, ai = c.ai;
+        const part = (n, v) => `<div><span>${n}</span><b>${v == null ? '–' : Math.round(v)}</b></div>`;
+        const v = ai && scanVerdict[ai.verdict];
+        const record = h && h.count >= 30
+            ? scanKv('Similar past cases', h.count) + scanKv('Touched 2x within a year', scanPct(h.hit_2x, false)) + scanKv('Touched 3x within a year', scanPct(h.hit_3x, false)) + scanKv('Typical 12-month return', scanPct(h.median_return)) + scanKv('Lost 20% or more', scanPct(h.lost_20pct, false)) + scanKv('Typical worst fall on the way', scanPct(h.median_worst_fall))
+            : `Only ${h ? h.count : 0} similar past cases, too few to judge.`;
+        return `<details class="scan-row" data-key="${paperEsc(c.key)}" ${scanOpen.has(c.key) ? 'open' : ''}><summary>
+            <div class="scan-score">${Math.round(c.overall)}</div>
+            <div><b style="color:#f8fafc">${paperEsc(c.symbol)}</b><div class="scan-dim">${paperEsc(c.name)}${c.contract ? ' · ' + paperEsc(c.contract.replace('MCX:', '')) : ''}</div></div>
+            <div><b style="color:#f8fafc">₹${scanNum(c.price)}</b><div class="scan-dim">${c.live ? 'Live' : 'Close of ' + paperEsc(c.as_of)}</div></div>
+            <div>${scanSpark(c.spark, c.return_12m > 0)}</div>
+            <div class="scan-parts">${part('Technical', t.score)}${part('Business', f && f.score)}${part('History', c.history.score)}${part('AI', ai && ai.conviction)}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap"><span class="badge ${c.status === 'BREAKOUT' ? 'badge-bullish' : 'badge-neutral'}">${c.status === 'BREAKOUT' ? 'Broken out' : 'Near breakout'}</span>${v ? `<span class="badge ${v[0]}">AI: ${v[1]}</span>` : ''}</div>
+        </summary><div class="scan-body">
+            <div><h4>AI view</h4>${ai ? `<p>${paperEsc(ai.view)}</p><p style="margin-top:8px"><b>Upside:</b> ${paperEsc(ai.upside_case)}</p><p style="margin-top:8px"><b>Main risk:</b> ${paperEsc(ai.main_risk)}</p><p style="margin-top:8px"><b>Would change the view:</b> ${paperEsc(ai.what_would_change_my_mind)}</p>` : 'No AI view for this one. Claude reviews only the 12 highest-ranked names.'}</div>
+            <div><h4>Price and levels</h4>${scanKv('Breakout level', '₹' + scanNum(c.breakout_level))}${scanKv('Setup fails below', '₹' + scanNum(c.stop_level))}${scanKv('Fall to that level', '-' + scanPct(c.risk_pct, false))}${scanKv('Volume vs 50-day average', scanNum(c.volume_ratio) + 'x')}${scanKv('Past 3 months', `<span style="color:${scanTone(c.return_3m)}">${scanPct(c.return_3m)}</span>`)}${scanKv('Past 12 months', `<span style="color:${scanTone(c.return_12m)}">${scanPct(c.return_12m)}</span>`)}${scanKv(c.market === 'NSE' ? 'Stronger than' : 'Strength vs its own past year', scanNum(c.rs_rank) + (c.market === 'NSE' ? '% of stocks' : ' / 100'))}</div>
+            <div><h4>Business</h4>${c.market === 'MCX' ? 'Commodities have no company fundamentals.' : !f ? 'No fundamentals available.' : scanKv('Sales growth (yearly)', scanFrac(f.revenue_growth)) + scanKv('Profit growth (yearly)', scanFrac(f.earnings_growth)) + scanKv('Return on equity', scanFrac(f.roe)) + scanKv('Net margin', scanFrac(f.net_margin)) + scanKv('Debt to equity', typeof f.debt_to_equity === 'number' ? scanPct(f.debt_to_equity, false) : 'n/a') + scanKv('Price to earnings', scanNum(f.pe)) + scanKv('Market value', typeof f.market_cap === 'number' ? '₹' + scanNum(Math.round(f.market_cap / 1e7)) + ' cr' : 'n/a')}</div>
+            <div><h4>What similar setups did next</h4>${record}${own ? `<div class="scan-dim" style="margin-top:8px">This name alone: ${own.count} past signal${own.count > 1 ? 's' : ''}, typical 12-month return ${scanPct(own.median_return)}.</div>` : ''}</div>
+        </div></details>`;
+    }
+    // ===== END BREAKOUT SCANNER =====
+</script>

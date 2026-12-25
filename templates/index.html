@@ -1007,6 +1007,7 @@
         <div class="tabs">
             <button class="tab active" onclick="switchTab('dashboard')">📊 Dashboard</button>
             <button class="tab" onclick="switchTab('paper')">🧪 Paper Trading</button>
+            <button class="tab" onclick="switchTab('scanner')">🔍 Scanner</button>
         </div>
 
         <!-- Dashboard Tab -->
@@ -1276,6 +1277,9 @@
             <!-- Active Instruments Table Removed -->
         </div>
 
+        <!-- Breakout Scanner Tab -->
+        {% include '_scanner.html' %}
+
         <!-- Paper Trading Tab -->
         <div id="tab-paper" class="tab-content">
             <div class="card" style="margin-bottom:24px;border:1px solid rgba(96,165,250,0.3);">
@@ -1330,6 +1334,8 @@
             target.classList.add('active');
             if (tabId === 'paper') {
                 loadPaperTrading();
+            } else if (tabId === 'scanner') {
+                loadScanner();
             }
         }
 

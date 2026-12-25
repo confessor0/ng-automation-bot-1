@@ -27,3 +27,4 @@ fyers_error_dump.json
 order_intents.json
 Implementation Plan
 paper_trades.json
+scanner_cache/
